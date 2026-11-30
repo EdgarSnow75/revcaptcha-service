@@ -16,7 +16,7 @@ USERNAME_PATTERN = r"[a-z0-9_-]{1,32}"
 def save_profile(folder, user, profile, *, model, clips) -> Path:
     if not name_check(user):
         raise StoreError(
-            "Inputted user name is not allowed. Please keep between 1 to 32 characters of alphanumeric characters and/or - and _"
+            "User name is invalid.User names may only use a–z, 0–9, - and _, up to 32 characters"
         )
     created_at = datetime.now(UTC).isoformat()
     folder = Path(folder)
@@ -38,7 +38,7 @@ def save_profile(folder, user, profile, *, model, clips) -> Path:
 def load_profile(folder, user, *, model) -> tuple[np.ndarray, int]:
     if name_check(user) is None:
         raise StoreError(
-            "Inputted user name is not allowed. Please keep between 1 to 32 characters of alphanumeric characters and/or - and _"
+            "User name is invalid.User names may only use a–z, 0–9, - and _, up to 32 characters"
         )
     path = Path(folder) / f"{user}.json"
     if not path.exists():
