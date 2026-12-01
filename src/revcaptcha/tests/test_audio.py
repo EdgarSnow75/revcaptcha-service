@@ -141,14 +141,24 @@ def test_check_sample_pass(test_array):
 @pytest.mark.parametrize(
     "test_array",
     [
-        ([0.1, 0.2, 0.3]),
         (np.array([[1, 2, 3], [4, 5, 6]])),
         (np.ones(5, dtype="int16")),
         (np.ones(5, dtype="float64")),
         (np.array([], dtype="float32")),
-        ("../../../data/samples/resampled_16khz.wav"),
     ],
 )
 def test_check_sample_fail(test_array):
     with pytest.raises(ValueError):
+        check_samples(test_array)
+
+
+@pytest.mark.parametrize(
+    "test_array",
+    [
+        ([0.1, 0.2, 0.3]),
+        ("../../../data/samples/resampled_16khz.wav"),
+    ],
+)
+def test_check_sample_type(test_array):
+    with pytest.raises(TypeError):
         check_samples(test_array)
