@@ -60,3 +60,8 @@ def test_get_user_unknown(client):
     response = client.get("/users/nobody")
     assert response.status_code == 404
     assert response.json()["detail"] == "user nobody not found"
+
+
+def test_create_user_extra_field(client):
+    response = client.post("/users", json={"username": "edgar", "admin": True})
+    assert response.status_code == 422
