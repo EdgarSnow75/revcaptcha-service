@@ -24,9 +24,9 @@ def get_clock(request: Request) -> Callable[[], datetime]:
     return request.app.state.clock
 
 
-store_dep = Annotated[MemoryStore, Depends(get_store)]
+Store = Annotated[MemoryStore, Depends(get_store)]
 
-clock_dep = Annotated[Callable[[], datetime], Depends(get_clock)]
+Clock = Annotated[Callable[[], datetime], Depends(get_clock)]
 
 
 @dataclass(frozen=True)
@@ -64,7 +64,7 @@ def create_app(settings=None, *, clock=None, rng=None) -> FastAPI:
         return JSONResponse(status_code=404, content={"detail": str(exc)})
 
     @app.exception_handler(AlreadyExists)
-    def already_exits(request: Request, exc: AlreadyExists) -> JSONResponse:
+    def already_exist(request: Request, exc: AlreadyExists) -> JSONResponse:
         return JSONResponse(status_code=409, content={"detail": str(exc)})
 
     return app
@@ -76,7 +76,7 @@ def health():
 
 
 @router.post("/users", status_code=201)
-def create_user(store: store_dep, clock: clock_dep, body: UserCreate) -> UserOut:
+def create_user(store: Store, clock: Clock, body: UserCreate) -> UserOut:
     user = store.add_user(body.username, clock())
     userout = UserOut(username=user.username, created_at=user.created_at, enrolled=False)
     return userout
@@ -84,7 +84,7 @@ def create_user(store: store_dep, clock: clock_dep, body: UserCreate) -> UserOut
 
 @router.get("/users/{username}", status_code=200)
 def get_user(
-    username: Annotated[str, PathParam(pattern=USERNAME_PATTERN)], store: store_dep
+    username: Annotated[str, PathParam(pattern=USERNAME_PATTERN)], store: Store
 ) -> UserOut:
     user = store.get_user(username=username)
     userout = UserOut(username=user.username, created_at=user.created_at, enrolled=False)
