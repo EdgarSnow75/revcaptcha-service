@@ -1,6 +1,8 @@
-from datetime import datetime, UTC
-from revcaptcha.memory import MemoryStore, NotFound, AlreadyExists
+from datetime import UTC, datetime
+
 import pytest
+
+from revcaptcha.memory import AlreadyExists, MemoryStore, NotFound
 
 T0 = datetime(2026, 12, 10, 0, tzinfo=UTC)
 
