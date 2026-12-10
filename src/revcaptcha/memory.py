@@ -1,6 +1,6 @@
-from dataclasses import dataclass
-from datetime import datetime, UTC
 import threading
+from dataclasses import dataclass
+from datetime import datetime
 
 
 class NotFound(Exception):
@@ -26,7 +26,7 @@ class MemoryStore:
     def add_user(self, username, now) -> UserRecord:
         with self._lock:
             if username in self.users:
-                raise AlreadyExists("User already exists")
+                raise AlreadyExists(f"user {username} already exists")
             user = UserRecord(username, now)
             self.users[username] = user
         return user
@@ -36,4 +36,4 @@ class MemoryStore:
             user = self.users[username]
             return user
         except KeyError:
-            raise NotFound(f"{username} not found") from None
+            raise NotFound(f"user {username} not found") from None
