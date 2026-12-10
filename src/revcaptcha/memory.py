@@ -1,4 +1,20 @@
+from dataclasses import dataclass
+from datetime import datetime, UTC
 import threading
+
+
+class NotFound(Exception):
+    """Raises when an stored object is not found"""
+
+
+class AlreadyExists(Exception):
+    """Raises when an object with the same name already exists in the store/database"""
+
+
+@dataclass(frozen=True)
+class UserRecord:
+    username: str
+    created_at: datetime
 
 
 class MemoryStore:
@@ -6,3 +22,18 @@ class MemoryStore:
         self.users = {}
         self.challenges = {}
         self._lock = threading.Lock()
+
+    def add_user(self, username, now) -> UserRecord:
+        with self._lock:
+            if username in self.users:
+                raise AlreadyExists("User already exists")
+            user = UserRecord(username, now)
+            self.users[username] = user
+        return user
+
+    def get_user(self, username) -> UserRecord:
+        try:
+            user = self.users[username]
+            return user
+        except KeyError:
+            raise NotFound(f"{username} not found") from None
