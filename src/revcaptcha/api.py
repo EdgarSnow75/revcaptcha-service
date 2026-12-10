@@ -20,8 +20,8 @@ def get_store(request: Request) -> MemoryStore:
     return request.app.state.store
 
 
-def get_clock(reqeust: Request) -> Callable[[], datetime]:
-    return reqeust.app.state.clock
+def get_clock(request: Request) -> Callable[[], datetime]:
+    return request.app.state.clock
 
 
 store_dep = Annotated[MemoryStore, Depends(get_store)]
