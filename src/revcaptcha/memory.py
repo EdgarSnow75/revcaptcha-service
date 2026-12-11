@@ -2,6 +2,8 @@ import threading
 from dataclasses import dataclass
 from datetime import datetime
 
+from revcaptcha.challenge import Challenge
+
 
 class NotFound(Exception):
     """Raises when an stored object is not found"""
@@ -17,12 +19,19 @@ class UserRecord:
     created_at: datetime
 
 
+@dataclass(frozen=True)
+class ChallengeRecord:
+    challenge: Challenge
+    username: str
+
+
 class MemoryStore:
     def __init__(self):
         self.users = {}
         self.challenges = {}
         self._lock = threading.Lock()
 
+    # User Methods
     def add_user(self, username, now) -> UserRecord:
         with self._lock:
             if username in self.users:
@@ -37,3 +46,7 @@ class MemoryStore:
             return user
         except KeyError:
             raise NotFound(f"user {username} not found") from None
+
+    # Challenge Methods
+    def add_challenge(self, challenge, username) -> None:
+        self.challenges[challenge.id] = ChallengeRecord(challenge, username)
