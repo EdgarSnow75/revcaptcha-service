@@ -1,3 +1,4 @@
+import random
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -9,13 +10,15 @@ from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse
 
+from revcaptcha.challenge import create_challenge
 from revcaptcha.memory import AlreadyExists, MemoryStore, NotFound
-from revcaptcha.schemas import UserCreate, UserOut
+from revcaptcha.schemas import ChallengeCreate, ChallengeOut, UserCreate, UserOut
 from revcaptcha.store import USERNAME_PATTERN
 
 router = APIRouter()
 
 
+# Alias
 def get_store(request: Request) -> MemoryStore:
     return request.app.state.store
 
@@ -24,9 +27,15 @@ def get_clock(request: Request) -> Callable[[], datetime]:
     return request.app.state.clock
 
 
+def get_rng(request: Request) -> random.Random:
+    return request.app.state.rng
+
+
 Store = Annotated[MemoryStore, Depends(get_store)]
 
 Clock = Annotated[Callable[[], datetime], Depends(get_clock)]
+
+Rng = Annotated[random.Random, Depends(get_rng)]
 
 
 @dataclass(frozen=True)
@@ -89,6 +98,21 @@ def get_user(
     user = store.get_user(username=username)
     userout = UserOut(username=user.username, created_at=user.created_at, enrolled=False)
     return userout
+
+
+@router.post("/challenges", status_code=201)
+def create_challenge_route(
+    body: ChallengeCreate,
+    store: Store,
+    clock: Clock,
+    rng: Rng,
+) -> ChallengeOut:
+    user = store.get_user(body.username)
+    challenge = create_challenge(rng, clock())
+    store.add_challenge(challenge, user.username)
+    return ChallengeOut(
+        challenge_id=challenge.id, code=challenge.code, expires_at=challenge.expires_at
+    )
 
 
 app = create_app()
