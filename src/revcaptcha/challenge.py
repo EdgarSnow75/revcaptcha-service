@@ -38,19 +38,23 @@ def create_challenge(rng, now: datetime) -> Challenge:
 
 
 def is_valid_code(code: str) -> bool:
+    # Check if the code has correct code_length
     if len(code) != CODE_LENGTH:
         return False
 
+    # Check if the characters are alphanumeric
     for word in code:
         if word not in ALPHABET and word not in NUMBERS:
             return False
 
+    # Check for consecutive duplicate characters
     last_character = code[0]
     for i in range(1, len(code)):
         if last_character == code[i]:
             return False
         last_character = code[i]
 
+    # Check for consecutive numbers
     for i in range(len(code) - 1):
         if code[i] in NUMBERS and code[i + 1] in NUMBERS:
             return False
