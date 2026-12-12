@@ -4,22 +4,67 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 
-from revcaptcha.api import create_app
+from revcaptcha.api import create_app, Models
 from revcaptcha.challenge import ANSWER_WINDOW, create_challenge
+from revcaptcha.tests.fakes import FakeTranscriber, FakeEmbedder
 
 T0 = datetime(2026, 12, 8, 0, 0, tzinfo=UTC)
 
 
+class FakeLoader:
+    def __init__(self):
+        self.calls = 0
+
+    def __call__(self, settings):
+        self.calls += 1
+        return Models(FakeTranscriber("5G7LB"), FakeEmbedder([1.0, 0.0]))
+
+
 @pytest.fixture
-def client():
-    with TestClient(create_app(clock=lambda: T0, rng=random.Random(7))) as t:
+def client(loader):
+    with TestClient(
+        create_app(clock=lambda: T0, rng=random.Random(7), load_models=loader)
+    ) as t:
         yield t
 
 
+@pytest.fixture
+def loader():
+    fakeloader = FakeLoader()
+    return fakeloader
+
+
+# GET("/health")
 def test_health(client):
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"health": "ok"}
+    assert response.json()["health"] == "ok"
+
+
+def test_health_models(client):
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json()["health"] == "ok"
+    assert response.json()["models_loaded"] == True
+    assert response.json()["models_load_seconds"] >= 0
+
+
+def test_check_calls(client, loader):
+    client.get("/health")
+    client.get("/health")
+    client.get("/health")
+    assert loader.calls == 1
+
+
+def test_with(loader):
+    client = TestClient(
+        create_app(clock=lambda: T0, rng=random.Random(7), load_models=loader)
+    )
+    body = client.get("/health").json()
+    print(body)
+    assert body["models_loaded"] is False
+    assert body["models_load_seconds"] is None
+    assert loader.calls == 0
 
 
 def test_create_user(client):
