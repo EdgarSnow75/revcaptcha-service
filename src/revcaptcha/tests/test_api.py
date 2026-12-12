@@ -4,9 +4,9 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 
-from revcaptcha.api import create_app, Models
+from revcaptcha.api import Models, create_app
 from revcaptcha.challenge import ANSWER_WINDOW, create_challenge
-from revcaptcha.tests.fakes import FakeTranscriber, FakeEmbedder
+from revcaptcha.tests.fakes import FakeEmbedder, FakeTranscriber
 
 T0 = datetime(2026, 12, 8, 0, 0, tzinfo=UTC)
 
