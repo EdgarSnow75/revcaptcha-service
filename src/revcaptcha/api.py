@@ -1,6 +1,8 @@
 import random
 import secrets
+import time
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -10,9 +12,11 @@ from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse
 
+from revcaptcha.asr import WhisperTranscriber
 from revcaptcha.challenge import create_challenge
 from revcaptcha.memory import AlreadyExists, MemoryStore, NotFound
 from revcaptcha.schemas import ChallengeCreate, ChallengeOut, UserCreate, UserOut
+from revcaptcha.speaker import CamppEmbedder
 from revcaptcha.store import USERNAME_PATTERN
 
 router = APIRouter()
@@ -44,16 +48,44 @@ class Settings:
     campp_dir: Path = Path("models/campplus")
 
 
+@dataclass(frozen=True)
+class Models:
+    transcriber: WhisperTranscriber
+    embedder: CamppEmbedder
+
+
 def utc_now():
     return datetime.now(UTC)
 
 
-def create_app(settings=None, *, clock=None, rng=None) -> FastAPI:
-    app = FastAPI()
-    if settings is not None:
-        app.state.settings = settings
-    elif settings is None:
-        app.state.settings = Settings()
+def load_real_models(settings) -> Models:
+    whisper = WhisperTranscriber(model_name=settings.whisper_model)
+    campp = CamppEmbedder(model_dir=settings.campp_dir)
+    models = Models(whisper, campp)
+    return models
+
+
+def create_app(
+    settings=None,
+    *,
+    clock=None,
+    rng=None,
+    load_models=load_real_models,
+) -> FastAPI:
+    if settings is None:
+        settings = Settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        start = time.perf_counter()
+        app.state.models = load_models(settings)
+        app.state.models_load_seconds = time.perf_counter() - start
+        yield
+        del app.state.models
+        del app.state.models_load_seconds
+
+    app = FastAPI(lifespan=lifespan)
+    app.state.settings = settings
     app.state.store = MemoryStore()
 
     if clock is not None:
@@ -80,8 +112,14 @@ def create_app(settings=None, *, clock=None, rng=None) -> FastAPI:
 
 
 @router.get("/health")
-def health():
-    return {"health": "ok"}
+def health(request: Request):
+    model_loaded = getattr(request.app.state, "models", None)
+    model_load_seconds = getattr(request.app.state, "models_load_seconds", None)
+    return {
+        "health": "ok",
+        "models_loaded": model_loaded is not None,
+        "models_load_seconds": model_load_seconds,
+    }
 
 
 @router.post("/users", status_code=201)
