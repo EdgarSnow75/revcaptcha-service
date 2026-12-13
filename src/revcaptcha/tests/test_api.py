@@ -45,7 +45,7 @@ def test_health_models(client):
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
-    assert response.json()["models_loaded"] == True
+    assert response.json()["models_loaded"] is True
     assert response.json()["models_load_seconds"] >= 0
 
 
