@@ -6,11 +6,11 @@ from revcaptcha.challenge import Challenge
 
 
 class NotFound(Exception):
-    """Raises when an stored object is not found"""
+    """Raised when an stored object is not found"""
 
 
 class AlreadyExists(Exception):
-    """Raises when an object with the same name already exists in the store/database"""
+    """Raised when an object with the same name already exists in the store/database"""
 
 
 @dataclass(frozen=True)
@@ -32,7 +32,7 @@ class MemoryStore:
         self._lock = threading.Lock()
 
     # User Methods
-    def add_user(self, username, now) -> UserRecord:
+    def add_user(self, username: str, now: datetime) -> UserRecord:
         with self._lock:
             if username in self.users:
                 raise AlreadyExists(f"user {username} already exists")
