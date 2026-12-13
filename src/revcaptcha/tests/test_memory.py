@@ -9,7 +9,7 @@ from revcaptcha.memory import AlreadyExists, MemoryStore, NotFound
 T0 = datetime(2026, 12, 10, 0, tzinfo=UTC)
 
 
-def test_create_user():
+def test_add_then_get():
     store = MemoryStore()
     store.add_user("edgar", T0)
     user = store.get_user("edgar")
@@ -17,18 +17,18 @@ def test_create_user():
     assert user.created_at == T0
 
 
-def test_add_error():
+def test_add_twice():
     store = MemoryStore()
     store.add_user("edgar", T0)
-    with pytest.raises(AlreadyExists):
+    with pytest.raises(AlreadyExists, match="user edgar already exists"):
         store.add_user("edgar", T0)
 
 
-def test_find_error():
+def test_get_unknown():
     store = MemoryStore()
     store.add_user("edgar", T0)
-    with pytest.raises(NotFound):
-        store.get_user("edgar!")
+    with pytest.raises(NotFound, match="user nobody not found"):
+        store.get_user("nobody")
 
 
 def test_add_challenge():
