@@ -10,7 +10,7 @@ class StoreError(Exception):
     """Raises when storing errors occur"""
 
 
-USERNAME_PATTERN = r"[a-z0-9_-]{1,32}"
+USERNAME_PATTERN = r"^[a-z0-9_-]{1,32}$"
 
 
 def save_profile(folder, user, profile, *, model, clips) -> Path:

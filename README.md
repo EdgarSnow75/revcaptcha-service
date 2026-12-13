@@ -138,6 +138,35 @@ If the exit code is:
 - 2: The input is wrong: invalid arguments or user name, a missing profile, missing model files, no usable microphone, or a clips folder without exactly 5 or 10 readable clips.
 - 3: A model failed to load.
 
+## Run the service
+### Needed Dependencies
+You need to install the dependencies for development by using the comment:
+```pip install -e ".[dev]:```
+
+### Root Directory
+The service must be run from the root directory, `revcaptcha-service` because the server app, and the routes are relative to it. It needs to read the app path for FastAPI in the pyproject.toml and the model directory, "campp-dir" is also relative to it.
+``` cd revcaptcha-service ```
+
+### Start the server
+Once you are in the rootdirectory you can start the server for development using:
+``` fastapi dev ```
+Please wait for around 40 seconds for a cold first start for loading the two models. A usual start only takes about 5 seconds.
+
+### Routes Doc
+Once, the server has been started, you may check what routes are available in the FastAPI's autodocumentation at this url: http://127.0.0.1:8000/docs
+
+#### /health
+The route ```/health``` shows if the models has been loaded and how long it took for the models to load.
+
+### Calling the API from the PowerShell
+You can use the ```Invoke-RESTMethod``` cmdlet in PowerShell to call the API. 
+For creating users:
+``` Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/users -ContentType "application/json" -Body '{"username": "yourusername"}' ```
+
+For getting a challenge for the user after creating the user:
+``` Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/challenges -ContentType "application/json" -Body '{"username": "yourusername"}' ```
+
+
 
 ## M1 results
 
@@ -205,8 +234,11 @@ python scripts/replay_track_h.py --trials <path to trials.json> --results <path 
 - **Speaker check:** CAM++ turns audio into a 512-number embedding. A profile is the normalized mean of the enrollment embeddings, and an attempt passes when its cosine score reaches the threshold for that profile's clip count.
 - **Profile store:** it rejects invalid user names, profiles made by a different model, and profiles that are not unit length.
 - **Replay check:** `scripts/replay_track_h.py` checks the whole decision against the thesis's stored results (see M1 results).
-- **Tests:** a plain `pytest` runs the fast tests with fake models. `pytest -m slow` loads both real models and uses the microphone.
-
+- **Web service:** `fastapi dev` starts the service from the repository root. Users and challenges are kept in memory, so they are lost when the server restarts.
+- **Users:** `POST /users` takes a JSON body with only `username` and responses with code 201 containing a body of `username`, `created_at` and `enrolled` (false until enrollment arrives in M2). A name that already exits gives back a response code of 409, and an invalid name or any extra field gives back 422. `GET /users/{username}` responses back with code 200 with the same fields, or 404 for an unknown user.
+- **Challenges:** `POST /challenges` takes only `username` and gives back code 201 with `challenge_id`, a fresh 5-character `code` and `expires_at`, 10 seconds after it was issued. The caller cannot choose the code's length or the window: any extra field gets 422. Trying to create a challenge for an unknown user gets back a response code of 404, and the service remembers which user each challenge belongs to.
+- **Models at startup:** Whisper and CAM++ load once, before the first request, and every request reuses them. `GET /health` reports `status`, `models_loaded` and `models_load_seconds`. This loading of models may cause a cold start to take up to 50 seconds.
+- **Tests:** a plain `pytest` runs the fast tests with fake models; the API tests also use a fixed clock and a seeded random source. `pytest -m slow` loads both real models and uses the microphone.
 
 ## Models
 Currently, we are using openai-whisper's Whisper Small model for our transcribing tasks and an English variant of CAM++ from the Hugging Face repository: `Wespeaker/wespeaker-voxceleb-campplus`. The CAM++ model lives inside `models/campplus/`.
