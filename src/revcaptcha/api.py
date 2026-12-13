@@ -22,7 +22,7 @@ from revcaptcha.store import USERNAME_PATTERN
 router = APIRouter()
 
 
-# Alias
+# Dependencies
 def get_store(request: Request) -> MemoryStore:
     return request.app.state.store
 
@@ -35,6 +35,7 @@ def get_rng(request: Request) -> random.Random:
     return request.app.state.rng
 
 
+# Alias
 Store = Annotated[MemoryStore, Depends(get_store)]
 
 Clock = Annotated[Callable[[], datetime], Depends(get_clock)]
@@ -54,11 +55,11 @@ class Models:
     embedder: CamppEmbedder
 
 
-def utc_now():
+def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def load_real_models(settings) -> Models:
+def load_real_models(settings: Settings) -> Models:
     whisper = WhisperTranscriber(model_name=settings.whisper_model)
     campp = CamppEmbedder(model_dir=settings.campp_dir)
     models = Models(whisper, campp)
@@ -105,7 +106,7 @@ def create_app(
         return JSONResponse(status_code=404, content={"detail": str(exc)})
 
     @app.exception_handler(AlreadyExists)
-    def already_exist(request: Request, exc: AlreadyExists) -> JSONResponse:
+    def already_exists(request: Request, exc: AlreadyExists) -> JSONResponse:
         return JSONResponse(status_code=409, content={"detail": str(exc)})
 
     return app
@@ -113,11 +114,11 @@ def create_app(
 
 @router.get("/health")
 def health(request: Request):
-    model_loaded = getattr(request.app.state, "models", None)
+    models = getattr(request.app.state, "models", None)
     model_load_seconds = getattr(request.app.state, "models_load_seconds", None)
     return {
         "status": "ok",
-        "models_loaded": model_loaded is not None,
+        "models_loaded": models is not None,
         "models_load_seconds": model_load_seconds,
     }
 
