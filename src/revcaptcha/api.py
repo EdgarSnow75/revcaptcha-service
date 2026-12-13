@@ -90,12 +90,12 @@ def create_app(
 
     if clock is not None:
         app.state.clock = clock
-    elif clock is None:
+    else:
         app.state.clock = utc_now
 
     if rng is not None:
         app.state.rng = rng
-    elif rng is None:
+    else:
         app.state.rng = secrets.SystemRandom()
 
     app.include_router(router)
@@ -116,7 +116,7 @@ def health(request: Request):
     model_loaded = getattr(request.app.state, "models", None)
     model_load_seconds = getattr(request.app.state, "models_load_seconds", None)
     return {
-        "health": "ok",
+        "status": "ok",
         "models_loaded": model_loaded is not None,
         "models_load_seconds": model_load_seconds,
     }
@@ -129,8 +129,8 @@ def create_user(store: Store, clock: Clock, body: UserCreate) -> UserOut:
     return userout
 
 
-@router.get("/users/{username}", status_code=200)
-def get_user(
+@router.get("/users/{username}")
+def read_user(
     username: Annotated[str, PathParam(pattern=USERNAME_PATTERN)], store: Store
 ) -> UserOut:
     user = store.get_user(username=username)
@@ -154,7 +154,3 @@ def create_challenge_route(
 
 
 app = create_app()
-# print([r for r in router.routes])
-# print(utc_now().tzinfo)
-# print(create_app(clock=lambda: 1).state.clock())
-# print(create_app().state.rng)
