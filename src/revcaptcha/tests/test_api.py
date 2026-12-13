@@ -38,13 +38,13 @@ def loader():
 def test_health(client):
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json()["health"] == "ok"
+    assert response.json()["status"] == "ok"
 
 
 def test_health_models(client):
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json()["health"] == "ok"
+    assert response.json()["status"] == "ok"
     assert response.json()["models_loaded"] == True
     assert response.json()["models_load_seconds"] >= 0
 
@@ -56,7 +56,7 @@ def test_check_calls(client, loader):
     assert loader.calls == 1
 
 
-def test_with(loader):
+def test_health_without_lifespan(loader):
     client = TestClient(
         create_app(clock=lambda: T0, rng=random.Random(7), load_models=loader)
     )
@@ -77,25 +77,28 @@ def test_create_user(client):
 
 
 @pytest.mark.parametrize("name", ["Edgar!", "edgar\n"])
-def test_create_bad_user_name(client, name):
+def test_create_user_bad_name(client, name):
     response = client.post("/users", json={"username": name})
     assert response.status_code == 422
 
 
-@pytest.mark.parametrize("fname, sname", [["edgar", "edgar"]])
-def test_user_name_taken(client, fname, sname):
-    response = client.post("/users", json={"username": fname})
-    response = client.post("/users", json={"username": sname})
+def test_create_user_taken(client):
+    response = client.post("/users", json={"username": "edgar"})
+    response = client.post("/users", json={"username": "edgar"})
     assert response.status_code == 409
+    assert response.json()["detail"] == "user edgar already exists"
 
 
 def test_get_user(client):
     client.post("/users", json={"username": "edgar"})
     response = client.get("/users/edgar")
+    body = response.json()
     assert response.status_code == 200
+    assert body["username"] == "edgar"
+    assert not body["enrolled"]
 
 
-def test_get_bad_user(client):
+def test_get_bad_user_name(client):
     client.post("/users", json={"username": "edgar"})
     response = client.get("/users/Edgar!")
     assert response.status_code == 422
@@ -136,7 +139,7 @@ def test_challenge_bad_name(client):
     assert response.status_code == 422
 
 
-def test_challeng_length(client):
+def test_challenge_length(client):
     client.post("/users", json={"username": "edgar"})
     response = client.post("/challenges", json={"username": "edgar", "length": 1})
     assert response.status_code == 422
