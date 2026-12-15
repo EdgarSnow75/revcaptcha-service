@@ -1,3 +1,4 @@
+import io
 import random
 import secrets
 import time
@@ -8,11 +9,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, Request
+import numpy as np
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse
 
 from revcaptcha.asr import WhisperTranscriber
+from revcaptcha.audio import AudioError, load_audio
 from revcaptcha.challenge import create_challenge
 from revcaptcha.memory import AlreadyExists, MemoryStore, NotFound
 from revcaptcha.schemas import ChallengeCreate, ChallengeOut, UserCreate, UserOut
@@ -47,6 +50,7 @@ Rng = Annotated[random.Random, Depends(get_rng)]
 class Settings:
     whisper_model: str = "small"
     campp_dir: Path = Path("models/campplus")
+    max_upload_bytes: int = 8 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -152,6 +156,19 @@ def create_challenge_route(
     return ChallengeOut(
         challenge_id=challenge.id, code=challenge.code, expires_at=challenge.expires_at
     )
+
+
+def read_audio(upload, max_bytes, label) -> np.ndarray:
+    data = upload.file.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise HTTPException(
+            status_code=413, detail=f"{label}: larger than {max_bytes} bytes"
+        )
+    try:
+        audio = load_audio(io.BytesIO(data))
+    except AudioError as err:
+        raise HTTPException(status_code=422, detail=f"{label}: {err}") from err
+    return audio
 
 
 app = create_app()
