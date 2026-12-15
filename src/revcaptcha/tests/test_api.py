@@ -1,12 +1,14 @@
+import io
 import random
 from datetime import UTC, datetime
 
 import pytest
+from fastapi import HTTPException, UploadFile
 from fastapi.testclient import TestClient
 
-from revcaptcha.api import Models, create_app
+from revcaptcha.api import Models, create_app, read_audio
 from revcaptcha.challenge import ANSWER_WINDOW, create_challenge
-from revcaptcha.tests.fakes import FakeEmbedder, FakeTranscriber
+from revcaptcha.tests.fakes import FakeEmbedder, FakeTranscriber, wav_bytes
 
 T0 = datetime(2026, 12, 8, 0, 0, tzinfo=UTC)
 
@@ -152,3 +154,29 @@ def test_two_challenges(client):
     body1 = response1.json()
     body2 = response2.json()
     assert body1["challenge_id"] != body2["challenge_id"]
+
+
+# Test Upload
+def test_upload_file():
+    uploaded = UploadFile(file=io.BytesIO(wav_bytes()), filename="a.wav")
+    audio = read_audio(uploaded, 10_000_000, "clip 1 of 5")
+    assert audio.size == 16000
+    assert uploaded.size is None
+
+
+def test_bytes_nu():
+    uploaded = UploadFile(file=io.BytesIO(bytes(101)), filename="aa.wav")
+    with pytest.raises(HTTPException) as excinfo:
+        read_audio(uploaded, 100, "clip 2 of 5")
+    assert excinfo.value.status_code == 413
+
+
+def test_text_bytes():
+    uploaded = UploadFile(file=io.BytesIO(wav_bytes(20)), filename="aaa.wav")
+    with pytest.raises(HTTPException) as excinfo:
+        read_audio(
+            uploaded,
+            10_000_000,
+            "clip 3 of 5",
+        )
+    assert excinfo.value.status_code == 422
