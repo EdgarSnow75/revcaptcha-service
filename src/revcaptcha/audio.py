@@ -1,5 +1,6 @@
 """Load the audio with sampling to 16khz mono-channel"""
 
+import os
 from pathlib import Path
 
 import numpy as np
@@ -15,23 +16,30 @@ class AudioError(Exception):
     """Raised when there is an audio error: missing files, duration shorter than 0.5s or longer than 15s or file is unreadable"""
 
 
-def load_audio(path) -> np.ndarray:
-    path = Path(path)
-    if not path.exists():
-        raise AudioError(f"Audio File not found: {path}")
+def load_audio(source) -> np.ndarray:
+    if isinstance(source, (str, os.PathLike)):
+        source = Path(source)
+        if not source.exists():
+            raise AudioError(f"Audio File not found: {source}")
     try:
-        audio_info = sf.info(path)
+        with sf.SoundFile(source) as source_file:
+            sr = source_file.samplerate
+            source_audio_duration = source_file.frames / sr
+            if source_audio_duration < SHORTEST_DUR:
+                raise AudioError(
+                    f"The audio is too short. The audio must be between {SHORTEST_DUR}s and {LONGEST_DUR}s"
+                )
+            elif source_audio_duration > LONGEST_DUR:
+                raise AudioError(
+                    f"The audio is too long. The audio must be between {SHORTEST_DUR}s and {LONGEST_DUR}s"
+                )
+            audio = source_file.read(dtype="float32")
     except sf.SoundFileError as err:
-        raise AudioError(f"Audio file cannot be read: {path}") from err
-    if audio_info.duration < SHORTEST_DUR:
-        raise AudioError(
-            f"The audio is too short. The audio must be between {SHORTEST_DUR}s and {LONGEST_DUR}s"
-        )
-    elif audio_info.duration > LONGEST_DUR:
-        raise AudioError(
-            f"The audio is too long. The audio must be between {SHORTEST_DUR}s and {LONGEST_DUR}s"
-        )
-    audio, sr = sf.read(path, dtype="float32")
+        if isinstance(source, (str, os.PathLike)):
+            raise AudioError(f"Audio file cannot be read: {source}") from err
+        else:
+            raise AudioError("Audio file cannot be read") from err
+
     audio = convert_to_mono(audio)
     if sr != TARGET_RATE:
         audio = resample_khz(audio, sr)
