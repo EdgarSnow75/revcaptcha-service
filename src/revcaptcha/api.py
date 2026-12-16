@@ -10,19 +10,54 @@ from pathlib import Path
 from typing import Annotated
 
 import numpy as np
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import (
+    APIRouter,
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+)
 from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse
 
 from revcaptcha.asr import WhisperTranscriber
 from revcaptcha.audio import AudioError, load_audio
 from revcaptcha.challenge import create_challenge
-from revcaptcha.memory import AlreadyExists, MemoryStore, NotFound
-from revcaptcha.schemas import ChallengeCreate, ChallengeOut, UserCreate, UserOut
-from revcaptcha.speaker import CamppEmbedder
+from revcaptcha.memory import (
+    AlreadyExists,
+    MemoryStore,
+    NotEnrolled,
+    NotFound,
+    ProfileRecord,
+)
+from revcaptcha.schemas import (
+    ChallengeCreate,
+    ChallengeOut,
+    EnrollOut,
+    UserCreate,
+    UserOut,
+)
+from revcaptcha.scoring import build_profile, threshold_for
+from revcaptcha.speaker import MODEL_NAME, CamppEmbedder
 from revcaptcha.store import USERNAME_PATTERN
 
 router = APIRouter()
+
+
+@dataclass(frozen=True)
+class Settings:
+    whisper_model: str = "small"
+    campp_dir: Path = Path("models/campplus")
+    max_upload_bytes: int = 8 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class Models:
+    transcriber: WhisperTranscriber
+    embedder: CamppEmbedder
 
 
 # Dependencies
@@ -38,6 +73,14 @@ def get_rng(request: Request) -> random.Random:
     return request.app.state.rng
 
 
+def get_settings(request: Request) -> Settings:
+    return request.app.state.settings
+
+
+def get_models(request: Request) -> Models:
+    return request.app.state.models
+
+
 # Alias
 Store = Annotated[MemoryStore, Depends(get_store)]
 
@@ -45,18 +88,9 @@ Clock = Annotated[Callable[[], datetime], Depends(get_clock)]
 
 Rng = Annotated[random.Random, Depends(get_rng)]
 
+AppSettings = Annotated[Settings, Depends(get_settings)]
 
-@dataclass(frozen=True)
-class Settings:
-    whisper_model: str = "small"
-    campp_dir: Path = Path("models/campplus")
-    max_upload_bytes: int = 8 * 1024 * 1024
-
-
-@dataclass(frozen=True)
-class Models:
-    transcriber: WhisperTranscriber
-    embedder: CamppEmbedder
+AppModels = Annotated[Models, Depends(get_models)]
 
 
 def utc_now() -> datetime:
@@ -113,6 +147,10 @@ def create_app(
     def already_exists(request: Request, exc: AlreadyExists) -> JSONResponse:
         return JSONResponse(status_code=409, content={"detail": str(exc)})
 
+    @app.exception_handler(NotEnrolled)
+    def not_enrolled(request: Request, exc: NotEnrolled) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
+
     return app
 
 
@@ -139,7 +177,11 @@ def read_user(
     username: Annotated[str, PathParam(pattern=USERNAME_PATTERN)], store: Store
 ) -> UserOut:
     user = store.get_user(username=username)
-    userout = UserOut(username=user.username, created_at=user.created_at, enrolled=False)
+    userout = UserOut(
+        username=user.username,
+        created_at=user.created_at,
+        enrolled=store.has_profile(username),
+    )
     return userout
 
 
@@ -151,11 +193,49 @@ def create_challenge_route(
     rng: Rng,
 ) -> ChallengeOut:
     user = store.get_user(body.username)
+    if not store.has_profile(user.username):
+        raise NotEnrolled(f"user {user.username} not enrolled yet")
     challenge = create_challenge(rng, clock())
     store.add_challenge(challenge, user.username)
     return ChallengeOut(
         challenge_id=challenge.id, code=challenge.code, expires_at=challenge.expires_at
     )
+
+
+@router.post("/enroll", status_code=201)
+def enroll_user(
+    username: Annotated[str, Form(pattern=USERNAME_PATTERN)],
+    clips: Annotated[list[UploadFile], File()],
+    store: Store,
+    clock: Clock,
+    settings: AppSettings,
+    models: AppModels,
+) -> EnrollOut:
+    try:
+        threshold_for(len(clips))
+    except ValueError:
+        raise HTTPException(
+            status_code=422, detail=f"Send 5 or 10 clips, not {len(clips)}"
+        )
+    user = store.get_user(username)
+    if store.has_profile(user.username):
+        raise AlreadyExists(f"user {user.username} already enrolled")
+    enrollment_clips = []
+    for index, clip in enumerate(clips, start=1):
+        clip_audio = read_audio(
+            clip, settings.max_upload_bytes, f"clip {index} out of {len(clips)}"
+        )
+        enrollment_clips.append(clip_audio)
+    embeddings = []
+    for clip in enrollment_clips:
+        embedding = models.embedder.embed(clip)
+        embeddings.append(embedding)
+    profile = build_profile(embeddings)
+    profile_record = ProfileRecord(
+        profile=profile, model=MODEL_NAME, clips=len(clips), created_at=clock()
+    )
+    store.set_profile(username, profile_record)
+    return EnrollOut(username=username, clips=len(clips))
 
 
 def read_audio(upload, max_bytes, label) -> np.ndarray:
@@ -167,6 +247,7 @@ def read_audio(upload, max_bytes, label) -> np.ndarray:
     try:
         audio = load_audio(io.BytesIO(data))
     except AudioError as err:
+        print(err)
         raise HTTPException(status_code=422, detail=f"{label}: {err}") from err
     return audio
 
