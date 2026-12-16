@@ -24,6 +24,14 @@ class FakeEmbedder:
         return self.vc
 
 
+class FakeClock:
+    def __init__(self, now):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
 def wav_bytes(seconds=1.0) -> bytes:
     sr = 16000
     n = int(seconds * sr)
