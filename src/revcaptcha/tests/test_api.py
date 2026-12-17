@@ -1,7 +1,9 @@
 import io
+import logging
 import random
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
+import numpy as np
 import pytest
 from fastapi import HTTPException, UploadFile
 from fastapi.testclient import TestClient
@@ -10,10 +12,12 @@ from revcaptcha.api import Models, create_app, read_audio
 from revcaptcha.challenge import ANSWER_WINDOW, create_challenge
 from revcaptcha.speaker import MODEL_NAME
 from revcaptcha.tests.fakes import FakeClock, FakeEmbedder, FakeTranscriber, wav_bytes
+from revcaptcha.verify import Outcome
 
 T0 = datetime(2026, 12, 8, 0, 0, tzinfo=UTC)
 
 
+# Fakes
 class FakeLoader:
     def __init__(self, models):
         self.calls = 0
@@ -24,6 +28,7 @@ class FakeLoader:
         return self.models
 
 
+# Fixtures
 @pytest.fixture
 def client(loader, clock):
     with TestClient(
@@ -49,6 +54,7 @@ def fakes():
     return Models(FakeTranscriber("hello there"), FakeEmbedder([0.6, 0.8]))
 
 
+# Helpers
 def clips(n):
     clips = []
     for i in range(n):
@@ -62,6 +68,23 @@ def make_user(client, enroll=True, name="edgar"):
     if enroll:
         enroll_res = client.post("/enroll", data={"username": name}, files=clips(5))
         assert enroll_res.status_code == 201, enroll_res.text
+
+
+def issue(client, name="edgar"):
+    response = client.post("/challenges", json={"username": name})
+    assert response.status_code == 201
+    return response.json()
+
+
+def verify(client, challenge, audio=None):
+    if audio is None:
+        audio = wav_bytes(2.0)
+    response = client.post(
+        "/verify",
+        data={"challenge_id": challenge["challenge_id"]},
+        files={"audio": ("answer.wav", audio, "audio/wav")},
+    )
+    return response
 
 
 # GET("/health")
@@ -303,3 +326,144 @@ def test_enroll_bad_name(client):
     make_user(client, enroll=False)
     response = client.post("/enroll", data={"username": "Edgar!"}, files=clips(5))
     assert response.status_code == 422
+
+
+# Verify
+def test_verify_right(client, fakes):
+    make_user(client)
+    challenge = issue(client)
+    fakes.transcriber.text = challenge["code"]
+    fakes.embedder.vc = np.array([1.0, 0.0])
+    response = verify(client, challenge)
+    assert response.status_code == 200
+    assert response.json() == {"outcome": "accepted"}
+    assert len(client.app.state.store.attempts) == 1
+    assert client.app.state.store.attempts[0].outcome == Outcome.ACCEPTED
+    assert client.app.state.store.attempts[0].score == pytest.approx(0.6)
+    assert client.app.state.store.attempts[0].at == T0
+
+
+def test_verify_wrong_code(client, fakes):
+    make_user(client)
+    challenge = issue(client)
+    fakes.transcriber.text = "hello there"
+    fakes.embedder.vc = np.array([1.0, 0.0])
+    calls_before = fakes.embedder.calls
+    response = verify(client, challenge)
+    assert response.status_code == 200
+    assert response.json() == {"outcome": "rejected"}
+    assert client.app.state.store.attempts[0].outcome == Outcome.GATE_REJECTED
+    assert client.app.state.store.attempts[0].score == None
+    assert fakes.embedder.calls == calls_before
+
+
+def test_verify_other_voice(client, fakes):
+    calls_before = fakes.embedder.calls
+    make_user(client)
+    challenge = issue(client)
+    fakes.transcriber.text = challenge["code"]
+    fakes.embedder.vc = np.array([-0.1, 0.0])
+    response = verify(client, challenge)
+    assert response.status_code == 200
+    assert response.json() == {"outcome": "rejected"}
+    assert client.app.state.store.attempts[0].outcome == Outcome.SPEAKER_REJECTED
+    assert client.app.state.store.attempts[0].score == pytest.approx(-0.6, abs=1e-3)
+    assert fakes.embedder.calls != calls_before
+
+
+def test_verify_threshold_by_size(client, fakes):
+    calls_before = fakes.embedder.calls
+    make_user(client, enroll=False, name="second")
+    files = clips(10)
+    client.post("/enroll", data={"username": "second"}, files=files)
+    challenge = issue(client, name="second")
+    fakes.transcriber.text = challenge["code"]
+    fakes.embedder.vc = np.array([-0.3381, 0.9411])
+    response = verify(client, challenge)
+    assert response.status_code == 200
+    assert response.json() == {"outcome": "rejected"}
+    assert client.app.state.store.attempts[0].outcome == Outcome.SPEAKER_REJECTED
+    assert client.app.state.store.attempts[0].score == pytest.approx(0.5500, abs=1e-3)
+    assert fakes.embedder.calls != calls_before
+
+
+def test_verify_late(client, fakes, clock):
+    make_user(client)
+    challenge = issue(client)
+    clock.now += timedelta(seconds=11)
+    fakes.transcriber.text = challenge["code"]
+    fakes.embedder.vc = np.array([1.0, 0.0])
+    response = verify(client, challenge)
+    assert response.status_code == 200
+    assert response.json() == {"outcome": "expired"}
+    assert client.app.state.store.attempts[0].outcome == Outcome.EXPIRED
+    assert fakes.transcriber.calls == 0
+
+
+def test_verify_same_twice(client, fakes):
+    make_user(client)
+    challenge = issue(client)
+    fakes.transcriber.text = challenge["code"]
+    fakes.embedder.vc = np.array([1.0, 0.0])
+    verify(client, challenge)
+    response = verify(client, challenge)
+    assert response.status_code == 404
+    assert response.json() == {"detail": "unknown or already used challenge"}
+    assert len(client.app.state.store.attempts) == 1
+
+
+def test_verify_unknown_challenge(client):
+    response = verify(client, {"challenge_id": "A" * 22})
+    assert response.status_code == 404
+    assert response.json() == {"detail": "unknown or already used challenge"}
+
+
+def test_verify_malformed_id(client):
+    response = verify(client, {"challenge_id": "short"})
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["type"] == "string_pattern_mismatch"
+    assert response.json()["detail"][0]["loc"] == ["body", "challenge_id"]
+
+
+def test_verify_junk_audio_then_real(client, fakes):
+    make_user(client)
+    challenge = issue(client)
+    fakes.transcriber.text = challenge["code"]
+    fakes.embedder.vc = np.array([1.0, 0.0])
+    response1 = verify(client, challenge, b"hello there")
+    assert response1.status_code == 422
+    response2 = verify(client, challenge)
+    assert response2.status_code == 200
+    assert len(client.app.state.store.attempts) == 1
+
+
+def test_verify_outcome(client, fakes):
+    make_user(client)
+    challenge = issue(client)
+    fakes.transcriber.text = challenge["code"]
+    fakes.embedder.vc = np.array([1.0, 0.0])
+    response = verify(client, challenge)
+    assert response.status_code == 200
+    assert list(response.json()) == ["outcome"]
+
+
+# Logging
+def test_verify_log(caplog, client, fakes):
+    caplog.set_level(logging.INFO, logger="revcaptcha.api")
+    make_user(client)
+    challenge = issue(client)
+    fakes.transcriber.text = challenge["code"]
+    fakes.embedder.vc = np.array([1.0, 0.0])
+    response = verify(client, challenge)
+    info_records = [record for record in caplog.records if record.levelname == "INFO"]
+    assert response.status_code == 200
+    assert len(client.app.state.store.attempts) == 1
+    assert len(info_records) == 1
+    assert "edgar" in info_records[0].getMessage()
+    assert "accepted" in info_records[0].getMessage()
+    verify(client, challenge)
+    warning_records = [
+        record for record in caplog.records if record.levelname == "WARNING"
+    ]
+    assert len(warning_records) >= 1
+    assert challenge["challenge_id"] in warning_records[0].getMessage()
