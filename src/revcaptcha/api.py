@@ -1,4 +1,5 @@
 import io
+import logging
 import random
 import secrets
 import time
@@ -28,6 +29,7 @@ from revcaptcha.audio import AudioError, load_audio
 from revcaptcha.challenge import create_challenge
 from revcaptcha.memory import (
     AlreadyExists,
+    AttemptRecord,
     MemoryStore,
     NotEnrolled,
     NotFound,
@@ -39,12 +41,16 @@ from revcaptcha.schemas import (
     EnrollOut,
     UserCreate,
     UserOut,
+    VerifyOut,
 )
 from revcaptcha.scoring import build_profile, threshold_for
 from revcaptcha.speaker import MODEL_NAME, CamppEmbedder
-from revcaptcha.store import USERNAME_PATTERN
+from revcaptcha.store import CHALLENGE_ID_PATTERN, USERNAME_PATTERN
+from revcaptcha.verify import Outcome, verify_attempt
 
 router = APIRouter()
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -117,6 +123,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         start = time.perf_counter()
+        logging.basicConfig(level=logging.INFO)
         app.state.models = load_models(settings)
         app.state.models_load_seconds = time.perf_counter() - start
         yield
@@ -154,6 +161,7 @@ def create_app(
     return app
 
 
+# Health
 @router.get("/health")
 def health(request: Request):
     models = getattr(request.app.state, "models", None)
@@ -165,6 +173,7 @@ def health(request: Request):
     }
 
 
+# Users
 @router.post("/users", status_code=201)
 def create_user(store: Store, clock: Clock, body: UserCreate) -> UserOut:
     user = store.add_user(body.username, clock())
@@ -185,6 +194,7 @@ def read_user(
     return userout
 
 
+# Challenges
 @router.post("/challenges", status_code=201)
 def create_challenge_route(
     body: ChallengeCreate,
@@ -202,6 +212,7 @@ def create_challenge_route(
     )
 
 
+# Enroll
 @router.post("/enroll", status_code=201)
 def enroll_user(
     username: Annotated[str, Form(pattern=USERNAME_PATTERN)],
@@ -238,6 +249,62 @@ def enroll_user(
     return EnrollOut(username=username, clips=len(clips))
 
 
+# Verify
+@router.post("/verify", status_code=200)
+def verify(
+    challenge_id: Annotated[str, Form(pattern=CHALLENGE_ID_PATTERN)],
+    audio: UploadFile,
+    store: Store,
+    clock: Clock,
+    settings: AppSettings,
+    models: AppModels,
+) -> VerifyOut:
+    now = clock()
+    samples = read_audio(audio, settings.max_upload_bytes, "audio")
+    try:
+        taken = store.take_challenge(challenge_id)
+    except NotFound:
+        logger.warning("Challenge: %s", challenge_id)
+        raise
+    enrolled_profile = store.get_profile(taken.username)
+    result = verify_attempt(
+        taken.challenge,
+        samples=samples,
+        profile=enrolled_profile.profile,
+        transcriber=models.transcriber,
+        embedder=models.embedder,
+        now=now,
+        threshold=threshold_for(enrolled_profile.clips),
+    )
+    store.add_attempt(
+        AttemptRecord(
+            now,
+            taken.username,
+            challenge_id,
+            result.outcome,
+            result.transcript,
+            result.score,
+            result.asr_seconds,
+            result.speaker_seconds,
+        )
+    )
+    logger.info(
+        "user=%s outcome=%s arrival=%s score=%s asr=%s speaker=%s",
+        taken.username,
+        result.outcome,
+        (now - taken.challenge.issued_at).total_seconds(),
+        result.score,
+        result.asr_seconds,
+        result.speaker_seconds,
+    )
+    if result.outcome == Outcome.ACCEPTED:
+        return VerifyOut(outcome="accepted")
+    elif result.outcome == Outcome.EXPIRED:
+        return VerifyOut(outcome="expired")
+    else:
+        return VerifyOut(outcome="rejected")
+
+
 def read_audio(upload, max_bytes, label) -> np.ndarray:
     data = upload.file.read(max_bytes + 1)
     if len(data) > max_bytes:
@@ -247,7 +314,6 @@ def read_audio(upload, max_bytes, label) -> np.ndarray:
     try:
         audio = load_audio(io.BytesIO(data))
     except AudioError as err:
-        print(err)
         raise HTTPException(status_code=422, detail=f"{label}: {err}") from err
     return audio
 
