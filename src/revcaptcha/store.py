@@ -11,6 +11,7 @@ class StoreError(Exception):
 
 
 USERNAME_PATTERN = r"^[a-z0-9_-]{1,32}$"
+CHALLENGE_ID_PATTERN = r"^[A-Za-z0-9_-]{22}$"
 
 
 def save_profile(folder, user, profile, *, model, clips) -> Path:
