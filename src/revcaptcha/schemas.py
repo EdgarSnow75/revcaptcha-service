@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -33,3 +34,8 @@ class ChallengeOut(BaseModel):
 class EnrollOut(BaseModel):
     username: str
     clips: int
+
+
+# Verify
+class VerifyOut(BaseModel):
+    outcome: Literal["accepted", "expired", "rejected"]
