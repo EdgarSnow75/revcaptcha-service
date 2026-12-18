@@ -21,6 +21,10 @@ class NotEnrolled(Exception):
     """Raised when a user has no profile or not enrolled"""
 
 
+class LockedOut(Exception):
+    """Raised when a user has exceeded their current retry limit"""
+
+
 # Frozen Dataclasses
 @dataclass(frozen=True)
 class UserRecord:
@@ -55,12 +59,14 @@ class AttemptRecord:
 
 
 class MemoryStore:
-    def __init__(self):
+    def __init__(self, *, max_failures=3):
         self.users = {}
         self.challenges = {}
         self._lock = threading.Lock()
         self.profiles = {}
         self.attempts = []
+        self.max_failures = max_failures
+        self.failures = {}
 
     # User Methods
     def add_user(self, username: str, now: datetime) -> UserRecord:
@@ -69,6 +75,7 @@ class MemoryStore:
                 raise AlreadyExists(f"user {username} already exists")
             user = UserRecord(username, now)
             self.users[username] = user
+            self.failures[username] = 0
         return user
 
     def get_user(self, username) -> UserRecord:
@@ -93,7 +100,7 @@ class MemoryStore:
     def has_profile(self, username) -> bool:
         return username in self.profiles
 
-    def set_profile(self, username, record):
+    def set_profile(self, username, record) -> None:
         with self._lock:
             if self.has_profile(username):
                 raise AlreadyExists(f"user {username} already enrolled")
@@ -107,6 +114,24 @@ class MemoryStore:
             raise NotEnrolled(f"user {username} not enrolled yet") from None
 
     # Attempt
-    def add_attempt(self, record):
+    def add_attempt(self, record) -> None:
         with self._lock:
             self.attempts.append(record)
+
+    def begin_attempt(self, username):
+        with self._lock:
+            count = self.failures.get(username, 0)
+            if count >= self.max_failures:
+                raise LockedOut(f"user {username} has exceeded their retry limit")
+            self.failures[username] = count + 1
+
+    def finish_attempt(self, username, outcome):
+        with self._lock:
+            if outcome == Outcome.ACCEPTED:
+                self.failures[username] = 0
+            elif outcome == Outcome.EXPIRED and self.failures[username] != 0:
+                self.failures[username] -= 1
+
+    # Locked
+    def is_locked_out(self, username) -> bool:
+        return self.failures.get(username, 0) >= self.max_failures
