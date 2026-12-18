@@ -30,6 +30,7 @@ from revcaptcha.challenge import create_challenge
 from revcaptcha.memory import (
     AlreadyExists,
     AttemptRecord,
+    LockedOut,
     MemoryStore,
     NotEnrolled,
     NotFound,
@@ -58,6 +59,7 @@ class Settings:
     whisper_model: str = "small"
     campp_dir: Path = Path("models/campplus")
     max_upload_bytes: int = 8 * 1024 * 1024
+    max_failures: int = 3
 
 
 @dataclass(frozen=True)
@@ -132,7 +134,7 @@ def create_app(
 
     app = FastAPI(lifespan=lifespan)
     app.state.settings = settings
-    app.state.store = MemoryStore()
+    app.state.store = MemoryStore(max_failures=settings.max_failures)
 
     if clock is not None:
         app.state.clock = clock
@@ -146,17 +148,21 @@ def create_app(
 
     app.include_router(router)
 
-    @app.exception_handler(NotFound)
-    def not_found(request: Request, exc: NotFound) -> JSONResponse:
-        return JSONResponse(status_code=404, content={"detail": str(exc)})
-
     @app.exception_handler(AlreadyExists)
     def already_exists(request: Request, exc: AlreadyExists) -> JSONResponse:
         return JSONResponse(status_code=409, content={"detail": str(exc)})
 
+    @app.exception_handler(NotFound)
+    def not_found(request: Request, exc: NotFound) -> JSONResponse:
+        return JSONResponse(status_code=404, content={"detail": str(exc)})
+
     @app.exception_handler(NotEnrolled)
     def not_enrolled(request: Request, exc: NotEnrolled) -> JSONResponse:
         return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+    @app.exception_handler(LockedOut)
+    def locked_out(request: Request, exc: LockedOut) -> JSONResponse:
+        return JSONResponse(status_code=403, content={"detail": str(exc)})
 
     return app
 
@@ -205,6 +211,8 @@ def create_challenge_route(
     user = store.get_user(body.username)
     if not store.has_profile(user.username):
         raise NotEnrolled(f"user {user.username} not enrolled yet")
+    if store.is_locked_out(user.username):
+        raise LockedOut(f"user {user.username} has exceeded their retry limit")
     challenge = create_challenge(rng, clock())
     store.add_challenge(challenge, user.username)
     return ChallengeOut(
@@ -264,9 +272,16 @@ def verify(
     try:
         taken = store.take_challenge(challenge_id)
     except NotFound:
-        logger.warning("Challenge: %s", challenge_id)
+        logger.warning("Challenge= %s", challenge_id)
         raise
     enrolled_profile = store.get_profile(taken.username)
+    try:
+        store.begin_attempt(taken.username)
+    except LockedOut:
+        logger.warning(
+            "Lockedout: username= %s challenge_id= %s", taken.username, challenge_id
+        )
+        raise
     result = verify_attempt(
         taken.challenge,
         samples=samples,
@@ -297,6 +312,7 @@ def verify(
         result.asr_seconds,
         result.speaker_seconds,
     )
+    store.finish_attempt(taken.username, result.outcome)
     if result.outcome == Outcome.ACCEPTED:
         return VerifyOut(outcome="accepted")
     elif result.outcome == Outcome.EXPIRED:
