@@ -7,11 +7,13 @@ import pytest
 from revcaptcha.challenge import create_challenge
 from revcaptcha.memory import (
     AlreadyExists,
+    LockedOut,
     MemoryStore,
     NotEnrolled,
     NotFound,
     ProfileRecord,
 )
+from revcaptcha.verify import Outcome
 
 T0 = datetime(2026, 12, 10, 0, tzinfo=UTC)
 
@@ -73,3 +75,29 @@ def test_get_profile_nobody():
     store = MemoryStore()
     with pytest.raises(NotEnrolled, match="user nobody not enrolled yet"):
         store.get_profile("nobody")
+
+
+# Attempt
+def test_locked_out():
+    store = MemoryStore()
+    store.add_user("edgar", T0)
+    store.begin_attempt("edgar")
+    store.begin_attempt("edgar")
+    store.begin_attempt("edgar")
+    with pytest.raises(LockedOut, match="user edgar has exceeded their retry limit"):
+        store.begin_attempt("edgar")
+
+
+def test_finish_attempt():
+    store = MemoryStore()
+    store.add_user("second", T0)
+    store.begin_attempt("second")
+    store.begin_attempt("second")
+    store.finish_attempt("second", Outcome.ACCEPTED)
+    store.finish_attempt("second", Outcome.EXPIRED)
+    assert store.failures["second"] == 0
+    store.begin_attempt("second")
+    store.begin_attempt("second")
+    store.begin_attempt("second")
+    with pytest.raises(LockedOut, match="user second has exceeded their retry limit"):
+        store.begin_attempt("second")
