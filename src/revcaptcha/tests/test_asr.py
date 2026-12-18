@@ -23,7 +23,7 @@ def test_check_fake_trans():
     [
         ("004ae714_seven.wav", ["7"]),
         ("00b01445_five.wav", ["5"]),
-        ("012c8314_eight.wav", ["8"]),
+        ("004ae714_eight.wav", ["8"]),
     ],
 )
 def test_whiper_transcriber(whisper_model_fixture, file_name, expected):
