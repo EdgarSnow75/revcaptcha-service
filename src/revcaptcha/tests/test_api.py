@@ -467,3 +467,43 @@ def test_verify_log(caplog, client, fakes):
     ]
     assert len(warning_records) >= 1
     assert challenge["challenge_id"] in warning_records[0].getMessage()
+
+
+# Lockout
+def test_lockout(client):
+    make_user(client)
+    kept = issue(client)
+    for _ in range(3):
+        assert verify(client, issue(client)).json()["outcome"] == "rejected"
+    response = client.post("/challenges", json={"username": "edgar"})
+    assert response.status_code == 403
+    assert verify(client, kept).status_code == 403
+    assert client.get("/users/edgar").status_code == 200
+
+
+def test_lockout_success_between_fails(client, fakes):
+    make_user(client)
+    for _ in range(2):
+        assert verify(client, issue(client)).json()["outcome"] == "rejected"
+    kept = issue(client)
+    fakes.transcriber.text = kept["code"]
+    assert verify(client, kept).json()["outcome"] == "accepted"
+    fakes.transcriber.text = "hello there"
+    for _ in range(3):
+        assert verify(client, issue(client)).json()["outcome"] == "rejected"
+    response = client.post("/challenges", json={"username": "edgar"})
+    assert response.status_code == 403
+    assert client.get("/users/edgar").status_code == 200
+
+
+def test_lockout_three_expired(client, clock):
+    make_user(client)
+    for _ in range(3):
+        code = issue(client)
+        clock.now += timedelta(seconds=11)
+        response = verify(client, code)
+        assert response.json()["outcome"] == "expired"
+    kept = issue(client)
+    response = verify(client, kept)
+    assert response.status_code == 200
+    assert client.get("/users/edgar").status_code == 200
