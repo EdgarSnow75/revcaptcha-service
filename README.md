@@ -140,8 +140,8 @@ If the exit code is:
 
 ## Run the service
 ### Needed Dependencies
-You need to install the dependencies for development by using the comment:
-```pip install -e ".[dev]:```
+You need to install the dependencies for development by using the command:
+```pip install -e ".[dev]```
 
 ### Root Directory
 The service must be run from the root directory, `revcaptcha-service` because the server app, and the routes are relative to it. It needs to read the app path for FastAPI in the pyproject.toml and the model directory, "campp-dir" is also relative to it.
@@ -159,16 +159,16 @@ Once, the server has been started, you may check what routes are available in th
 The route ```/health``` shows if the models has been loaded and how long it took for the models to load.
 
 #### /users
-The route ```\users``` has various methods that creates a user and how to get that user. 
+The route ```/users``` has various methods that creates a user and how to get that user. 
 
-### /challenges
-The route ```\challenges``` issues a challenge code for the specified user and stores that challenge as one of the user's ongoing challenges.
+#### /challenges
+The route ```/challenges``` issues a challenge code for the specified user and stores that challenge as one of the user's ongoing challenges.
 
 #### /enroll
-The route ```\enroll``` finds a user, builds a voice profile of them using the provided/uploaded clips and set their Enrollment to True.
+The route ```/enroll``` finds a user, builds a voice profile of them using the provided/uploaded clips and set their enrolled to True.
 
 #### /verify
-The router ```\verify``` verifies an audio file, with the challenge ID against an enrolled user profile by checking if the trancription of th audio file matches the challenge code word for word and if the embedding of that file has a cosine score close enough to the targeted user profile.
+The route ```/verify``` verifies an audio file, with the challenge ID against an enrolled user profile by checking if the trancription of the audio file matches the challenge code word for word and if the embedding of that file has a cosine score close enough to the targeted user profile.
 
 ### Calling the API from the PowerShell
 You can use the ```Invoke-RESTMethod``` cmdlet in PowerShell to call the API. 
@@ -180,27 +180,28 @@ For getting a challenge for the user after creating the user:
 
 ### Enrolling a user (Only using DOCs and Timed Client for now)
 The FastAPI server must be started and the models must be loaded.
-- From the docs page: http://127.0.0.1:8000/docs, create a new user using the POST route ```/users/{username}```.
+- From the docs page: http://127.0.0.1:8000/docs, create a new user using the POST route ```/users```.
 
-- After creating the user, you must enroll them using 5 or 10 enrollment clips. Use the POST route ```\enroll```, choosing the created user by using their username, and by providing 5 or 10 audio files using the Choose File and Add String Item (at least 5 times) buttons. 
+- After creating the user, you must enroll them using 5 or 10 enrollment clips. Use the POST route ```\enroll```, choosing the created user by using their username, and by providing 5 or 10 audio files using the Choose File and Add string item (at least 5 times) buttons. 
 
 - At another terminal, from the root directory, run the script: timed_client.py with the username:
 ``` python scripts/timed_client.py --user <username> ```
-- This will output a challenge code for you to read out a lot
+- This will output a challenge code for you to read out aloud
 - Read the code aloud and press Enter when you are done
 - A verify call will be made with your provided audio against the target profile and the outcome will be shown
 
 You may also use ```curl``` to send the audio file directly along with the challenge ID.
-- Get a challenge ID from the docs page using the GET route ```\challenges```. Copy that ID.
+- Get a challenge ID from the docs page using the POST route ```\challenges```. Copy that ID.
 - Record yourself saying that challenge code and save it as a .wav file.
 - You can now use curl to send the verification request:
-``` curl.exe -F "challenge_id=<ID>" -F "audio=@your_audio_file.wav" http:127.0.0.1:8000/verify ```
+``` curl.exe -F "challenge_id=<ID>" -F "audio=@your_audio_file.wav" http://127.0.0.1:8000/verify ```
+[!IMPORTANT] This will always result in expired since the time for the audio to arrive will exceed the 10-seconds window. This is just to show the shape of the call. A live attempt should always use the timed client script.
 
 ### What verify answers
 Sending a challenge ID and an audio file will give you a response with one of the three outcomes: "accepted", "rejected" or "expired"
 
 ### Retry Cap
-We implied a retry cap of 3 consecutive tries. You may fail 3 times in a row to verify and afterwards, you will be locked out until the server restarts (This will be changed in the upcoming versions). 
+We implemented a retry cap of 3 retries. You may fail 3 times in a row to verify and afterwards, you will be locked out until the server restarts (This will be changed in the upcoming versions). 
 
 ## M1 results
 
@@ -274,10 +275,9 @@ Measured on 18 Dec 2026 with my own voice and microphone, through `scripts/timed
 ## Limits
 
 - **The threshold was not tuned for live use.** The default thresholds, 0.5387 for a five-clip profile and 0.5669 for ten, were chosen on the thesis's Track H data: 12 speakers, recorded through the thesis's web app and trimmed before scoring. The live command records through a different microphone and does not trim, which neither threshold has seen.
-- **Data in memory:** Data currently lives in memory only and is not persisted. This will be changed with a Postgresql database later on.
+- **Data in memory:** Data currently lives in memory only and is not persisted. This will be changed with a PostgreSQL database later on.
 - **Lockout in session:** Lockouts last until a server restart so they lockout a user until then. This will be changed.
-- **Anyone can use any user:** User's profiles are easily usable by other users. 
-- **Storage is plain files.** Profiles are JSON files in `data/profiles/`, and every attempt is appended to `data/attempts.jsonl`. There is no database and no locking, so it is meant for one person on one machine.
+- **No user permissions:** User's profiles are easily usable by other users. 
 - **The models run on CPU only.** On a Ryzen 7 5700X, loading both models takes about 13 seconds, and a live attempt spends about 4.7 seconds in Whisper and 0.13 seconds in CAM++.
 - **English only.** Whisper is run with `language="en"`.
 
