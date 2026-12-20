@@ -129,8 +129,9 @@ class MemoryStore:
         with self._lock:
             if outcome == Outcome.ACCEPTED:
                 self.failures[username] = 0
-            elif outcome == Outcome.EXPIRED and self.failures[username] != 0:
-                self.failures[username] -= 1
+            elif outcome == Outcome.EXPIRED:
+                count = self.failures.get(username, 0)
+                self.failures[username] = max(0, count - 1)
 
     # Locked
     def is_locked_out(self, username) -> bool:
