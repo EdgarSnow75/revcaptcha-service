@@ -358,33 +358,33 @@ def test_verify_wrong_code(client, fakes):
 
 
 def test_verify_other_voice(client, fakes):
-    calls_before = fakes.embedder.calls
     make_user(client)
     challenge = issue(client)
     fakes.transcriber.text = challenge["code"]
     fakes.embedder.vc = np.array([-0.1, 0.0])
+    calls_before = fakes.embedder.calls
     response = verify(client, challenge)
     assert response.status_code == 200
     assert response.json() == {"outcome": "rejected"}
     assert client.app.state.store.attempts[0].outcome == Outcome.SPEAKER_REJECTED
     assert client.app.state.store.attempts[0].score == pytest.approx(-0.6, abs=1e-3)
-    assert fakes.embedder.calls != calls_before
+    assert fakes.embedder.calls == calls_before + 1
 
 
 def test_verify_threshold_by_size(client, fakes):
-    calls_before = fakes.embedder.calls
     make_user(client, enroll=False, name="second")
     files = clips(10)
     client.post("/enroll", data={"username": "second"}, files=files)
     challenge = issue(client, name="second")
     fakes.transcriber.text = challenge["code"]
     fakes.embedder.vc = np.array([-0.3381, 0.9411])
+    calls_before = fakes.embedder.calls
     response = verify(client, challenge)
     assert response.status_code == 200
     assert response.json() == {"outcome": "rejected"}
     assert client.app.state.store.attempts[0].outcome == Outcome.SPEAKER_REJECTED
     assert client.app.state.store.attempts[0].score == pytest.approx(0.5500, abs=1e-3)
-    assert fakes.embedder.calls != calls_before
+    assert fakes.embedder.calls == calls_before + 1
 
 
 def test_verify_late(client, fakes, clock):
