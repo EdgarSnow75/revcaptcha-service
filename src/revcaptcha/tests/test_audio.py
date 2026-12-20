@@ -1,3 +1,4 @@
+import io
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +12,7 @@ from revcaptcha.audio import (
     check_samples,
     load_audio,
 )
+from revcaptcha.tests.fakes import wav_bytes
 
 
 def make_tone(tmp_path, duration, sr, channels=1):
@@ -162,3 +164,21 @@ def test_check_sample_fail(test_array):
 def test_check_sample_type(test_array):
     with pytest.raises(TypeError):
         check_samples(test_array)
+
+
+# ByteIO
+def test_load_bytes():
+    audio = load_audio(io.BytesIO(wav_bytes(1.0)))
+    assert audio.ndim == 1
+    assert audio.size == 16000
+
+
+def test_bytes_unknown_file():
+    with pytest.raises(AudioError, match="Audio file cannot be read") as excinfo:
+        load_audio(io.BytesIO(b"hello there"))
+    assert isinstance(excinfo.value.__cause__, sf.SoundFileError)
+
+
+def test_bytes_short():
+    with pytest.raises(AudioError, match="too short"):
+        load_audio(io.BytesIO(wav_bytes(0.2)))

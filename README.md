@@ -140,8 +140,8 @@ If the exit code is:
 
 ## Run the service
 ### Needed Dependencies
-You need to install the dependencies for development by using the comment:
-```pip install -e ".[dev]:```
+You need to install the dependencies for development by using the command:
+```pip install -e ".[dev]```
 
 ### Root Directory
 The service must be run from the root directory, `revcaptcha-service` because the server app, and the routes are relative to it. It needs to read the app path for FastAPI in the pyproject.toml and the model directory, "campp-dir" is also relative to it.
@@ -158,6 +158,18 @@ Once, the server has been started, you may check what routes are available in th
 #### /health
 The route ```/health``` shows if the models has been loaded and how long it took for the models to load.
 
+#### /users
+The route ```/users``` has various methods that creates a user and how to get that user. 
+
+#### /challenges
+The route ```/challenges``` issues a challenge code for the specified user and stores that challenge as one of the user's ongoing challenges.
+
+#### /enroll
+The route ```/enroll``` finds a user, builds a voice profile of them using the provided/uploaded clips and set their enrolled to True.
+
+#### /verify
+The route ```/verify``` verifies an audio file, with the challenge ID against an enrolled user profile by checking if the trancription of the audio file matches the challenge code word for word and if the embedding of that file has a cosine score close enough to the targeted user profile.
+
 ### Calling the API from the PowerShell
 You can use the ```Invoke-RESTMethod``` cmdlet in PowerShell to call the API. 
 For creating users:
@@ -166,7 +178,30 @@ For creating users:
 For getting a challenge for the user after creating the user:
 ``` Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/challenges -ContentType "application/json" -Body '{"username": "yourusername"}' ```
 
+### Enrolling a user (Only using DOCs and Timed Client for now)
+The FastAPI server must be started and the models must be loaded.
+- From the docs page: http://127.0.0.1:8000/docs, create a new user using the POST route ```/users```.
 
+- After creating the user, you must enroll them using 5 or 10 enrollment clips. Use the POST route ```\enroll```, choosing the created user by using their username, and by providing 5 or 10 audio files using the Choose File and Add string item (at least 5 times) buttons. 
+
+- At another terminal, from the root directory, run the script: timed_client.py with the username:
+``` python scripts/timed_client.py --user <username> ```
+- This will output a challenge code for you to read out aloud
+- Read the code aloud and press Enter when you are done
+- A verify call will be made with your provided audio against the target profile and the outcome will be shown
+
+You may also use ```curl``` to send the audio file directly along with the challenge ID.
+- Get a challenge ID from the docs page using the POST route ```\challenges```. Copy that ID.
+- Record yourself saying that challenge code and save it as a .wav file.
+- You can now use curl to send the verification request:
+``` curl.exe -F "challenge_id=<ID>" -F "audio=@your_audio_file.wav" http://127.0.0.1:8000/verify ```
+[!IMPORTANT] This will always result in expired since the time for the audio to arrive will exceed the 10-seconds window. This is just to show the shape of the call. A live attempt should always use the timed client script.
+
+### What verify answers
+Sending a challenge ID and an audio file will give you a response with one of the three outcomes: "accepted", "rejected" or "expired"
+
+### Retry Cap
+We implemented a retry cap of 3 retries. You may fail 3 times in a row to verify and afterwards, you will be locked out until the server restarts (This will be changed in the upcoming versions). 
 
 ## M1 results
 
@@ -216,11 +251,33 @@ The thesis data is not part of this repository. With it on your machine, run:
 python scripts/replay_track_h.py --trials <path to trials.json> --results <path to stage1_results_H.json> --embeddings <path to embeddings_H_campp.json>
 ```
 
+## M2 results
+
+Measured on 18 Dec 2026 with my own voice and microphone, through `scripts/timed_client.py` against `fastapi dev`, with Whisper `small` and CAM++. I enrolled with 5 clips, so the speaker threshold was 0.5387. "Issue → arrival" is measured by the server, from issuing the challenge to the moment the full upload arrived. The client columns come from the timed client: the time until I pressed Enter, and the whole run including the models.
+
+| # | What I did | Expected | Got | Score | Issue → arrival (s) | Client: answer (s) | Client: whole run (s) |
+|---|---|---|---|---|---|---|---|
+| 1 | Honest read, E B A 5 L | 200 accepted | 200 rejected (gate) | | 7.21 | 6.95 | 12.13 |
+| 2 | Honest read, F 7 S 0 C | 200 accepted | 200 rejected (gate) | | 5.02 | 4.66 | 9.55 |
+| 3 | Honest read, N F D J I | 200 accepted | 200 accepted | 0.779 | 5.78 | 5.41 | 14.98 |
+| 4 | Honest read, Y D Y Q A | 200 accepted | 200 accepted | 0.771 | 5.79 | 5.44 | 10.59 |
+| 5 | Honest read, Z 8 Z C K | 200 accepted | 200 accepted | 0.643 | 6.61 | 6.24 | 11.36 |
+| 6 | Replayed run 3's recording with its own ID (curl.exe) | 404 | 404 "unknown or already used challenge" | | | | |
+| 7 | Text file renamed `note.wav` | 422 | 422 | | | | |
+| 8 | Waited before pressing Enter, K S 1 S 7 | 200 expired | 200 expired | | 23.48 | 23.13 | 23.55 |
+| 9 | Read a wrong code (D Q 5 L 3) | 200 rejected | 200 rejected (gate) | | 3.54 | 3.23 | 8.23 |
+| 10 | Read a wrong code (R 7 Z P X) | 200 rejected | 200 rejected (gate) | | 2.70 | 2.63 | 31.91 |
+| 11 | Read a wrong code (F R 9 D Z) | 200 rejected | 200 rejected (gate) | | 2.53 | 2.20 | 6.96 |
+| 12 | Timed client once more | 403 at `POST /challenges` | 403 "user edgar has exceeded their retry limit" | | | | |
+
+
+
 ## Limits
 
 - **The threshold was not tuned for live use.** The default thresholds, 0.5387 for a five-clip profile and 0.5669 for ten, were chosen on the thesis's Track H data: 12 speakers, recorded through the thesis's web app and trimmed before scoring. The live command records through a different microphone and does not trim, which neither threshold has seen.
-- **The 10-second answer window is provisional.** It was chosen for M1 and will be revisited with more live attempts.
-- **Storage is plain files.** Profiles are JSON files in `data/profiles/`, and every attempt is appended to `data/attempts.jsonl`. There is no database and no locking, so it is meant for one person on one machine.
+- **Data in memory:** Data currently lives in memory only and is not persisted. This will be changed with a PostgreSQL database later on.
+- **Lockout in session:** Lockouts last until a server restart so they lockout a user until then. This will be changed.
+- **No user permissions:** User's profiles are easily usable by other users. 
 - **The models run on CPU only.** On a Ryzen 7 5700X, loading both models takes about 13 seconds, and a live attempt spends about 4.7 seconds in Whisper and 0.13 seconds in CAM++.
 - **English only.** Whisper is run with `language="en"`.
 
@@ -234,11 +291,18 @@ python scripts/replay_track_h.py --trials <path to trials.json> --results <path 
 - **Speaker check:** CAM++ turns audio into a 512-number embedding. A profile is the normalized mean of the enrollment embeddings, and an attempt passes when its cosine score reaches the threshold for that profile's clip count.
 - **Profile store:** it rejects invalid user names, profiles made by a different model, and profiles that are not unit length.
 - **Replay check:** `scripts/replay_track_h.py` checks the whole decision against the thesis's stored results (see M1 results).
-- **Web service:** `fastapi dev` starts the service from the repository root. Users and challenges are kept in memory, so they are lost when the server restarts.
-- **Users:** `POST /users` takes a JSON body with only `username` and responses with code 201 containing a body of `username`, `created_at` and `enrolled` (false until enrollment arrives in M2). A name that already exits gives back a response code of 409, and an invalid name or any extra field gives back 422. `GET /users/{username}` responses back with code 200 with the same fields, or 404 for an unknown user.
-- **Challenges:** `POST /challenges` takes only `username` and gives back code 201 with `challenge_id`, a fresh 5-character `code` and `expires_at`, 10 seconds after it was issued. The caller cannot choose the code's length or the window: any extra field gets 422. Trying to create a challenge for an unknown user gets back a response code of 404, and the service remembers which user each challenge belongs to.
-- **Models at startup:** Whisper and CAM++ load once, before the first request, and every request reuses them. `GET /health` reports `status`, `models_loaded` and `models_load_seconds`. This loading of models may cause a cold start to take up to 50 seconds.
-- **Tests:** a plain `pytest` runs the fast tests with fake models; the API tests also use a fixed clock and a seeded random source. `pytest -m slow` loads both real models and uses the microphone.
+- **Web service:** `fastapi dev` starts the service from the repository root. Users, voice profiles, challenges, attempt records and failure counts are all kept in memory, so they are lost when the server restarts.
+- **Users:** `POST /users` takes a JSON body with only `username` and answers 201 with `username`, `created_at` and `enrolled`. A name that already exists gets 409, and an invalid name or any extra field gets 422. `GET /users/{username}` answers 200 with the same fields, with `enrolled` true once the user has a voice profile, or 404 for an unknown user.
+- **Enroll:** `POST /enroll` takes a form with `username` and exactly 5 or 10 audio files under `clips`, and answers 201 with `username` and `clips`. Each clip may be at most 8 MB (413 above that) and must be readable audio between 0.5 and 15 seconds (422 otherwise). Errors name the clip, such as "clip 3 out of 5". Every clip is read before any is embedded, so nothing is stored unless all of them load. The wrong number of clips gets 422, an unknown user 404, and enrolling a second time 409.
+- **Challenges:** `POST /challenges` takes only `username` and answers 201 with `challenge_id`, a fresh 5-character `code` and `expires_at`, 10 seconds after it was issued. Any extra field gets 422, so the caller cannot choose the code's length or the window. An unknown user gets 404, a user with no voice profile 409, and a locked-out user 403.
+- **Verify:** `POST /verify` takes a form with `challenge_id` and the answer under `audio`. It answers 200 with only `outcome`: `accepted`, `expired` or `rejected`. The score, and which stage said no, stay in the service's records and logs. The arrival time is read as soon as the request arrives, before the models run. The speaker threshold follows the profile's clip count: 0.5387 for 5 and 0.5669 for 10. A malformed challenge ID gets 422, an upload over 8 MB 413, and a file that is not readable audio 422.
+- **Single use:** a challenge is taken and removed in one locked step, so a second answer to the same challenge gets 404 "unknown or already used challenge". The audio is checked before the challenge is taken, so an unreadable upload (422) does not use up the challenge.
+- **Attempt records:** every judged or expired attempt is stored with its time, user, challenge ID, outcome (`accepted`, `expired`, `gate_rejected` or `speaker_rejected`), transcript, score and the time each model took. Each one also writes an info line to the terminal. An unknown or used challenge and a locked-out attempt write a warning line instead.
+- **Retry cap:** three gate or speaker rejections in a row lock a user out. After that, both `POST /challenges` and `POST /verify` answer 403, while `GET /users/{username}` still works. An attempt is counted before the models run, so answers sent at the same moment cannot get past the cap. An expired attempt gives its count back, and a success resets the count to 0. A lockout lasts until the server restarts.
+- **Timed client:** `python scripts/timed_client.py --user <name>` asks for a challenge, shows the code, records your answer from the microphone, saves it to `data/attempts/<challenge_id>.wav`, sends it to `/verify` and prints the outcome and its timings.
+- **Models at startup:** Whisper and CAM++ load once, before the first request, and every request reuses them. `GET /health` reports `status`, `models_loaded` and `models_load_seconds`. Loading the models can make a cold start take up to 50 seconds.
+- **Tests:** a plain `pytest` runs the fast tests with fake models, and the API tests also use a fixed clock and a seeded random source. `pytest -m slow` loads both real models and uses the microphone, and includes one enroll-and-verify run through the API with real speech.
+
 
 ## Models
 Currently, we are using openai-whisper's Whisper Small model for our transcribing tasks and an English variant of CAM++ from the Hugging Face repository: `Wespeaker/wespeaker-voxceleb-campplus`. The CAM++ model lives inside `models/campplus/`.
