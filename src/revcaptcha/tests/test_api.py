@@ -465,7 +465,7 @@ def test_verify_log(caplog, client, fakes):
     warning_records = [
         record for record in caplog.records if record.levelname == "WARNING"
     ]
-    assert len(warning_records) >= 1
+    assert len(warning_records) == 1
     assert challenge["challenge_id"] in warning_records[0].getMessage()
 
 
